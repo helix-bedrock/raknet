@@ -1,13 +1,14 @@
 package raknet
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"log/slog"
 	"math"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -56,10 +57,11 @@ func (h listenerConnectionHandler) cookie(addr net.Addr, salt uint64) uint32 {
 		// stay deterministic per address instead of dereferencing a nil *UDPAddr.
 		b = append(b, addr.String()...)
 	}
-	// CRC32 isn't cryptographically secure, but we don't really need that here.
-	// A new salt is calculated every time a Listener is created and we don't
-	// have any data that needs to protected. We just need a fast hash.
-	return crc32.ChecksumIEEE(b)
+	// The hash must hide the salt: with one like CRC32, the cookie sent to one
+	// address gives away those of all others, and with them connections from
+	// made up addresses.
+	sum := sha256.Sum256(b)
+	return binary.LittleEndian.Uint32(sum[:])
 }
 
 func (h listenerConnectionHandler) handleUnconnected(b []byte, addr net.Addr) error {
@@ -98,6 +100,9 @@ func (h listenerConnectionHandler) handleUnconnectedPing(b []byte, addr net.Addr
 		return fmt.Errorf("read UNCONNECTED_PING: %w", err)
 	}
 	h.l.stats.pings.Add(1)
+	if !h.l.pings.allow(&h.l.conf, addr, time.Now()) {
+		return nil
+	}
 	pongData := *h.l.pongData.Load()
 	if f := h.l.pongDataFunc.Load(); f != nil {
 		pongData = (*f)(addr)
@@ -169,22 +174,31 @@ func (h listenerConnectionHandler) handleOpenConnectionRequest2(b []byte, addr n
 		mtuSize = max(min(e.MTU, mtuSize), minMTUSize)
 	}
 
+	if !h.l.pending.enter(&h.l.conf, addr) {
+		return nil
+	}
+
 	data, _ := (&message.OpenConnectionReply2{ServerGUID: h.l.id, ClientAddress: resolve(addr), MTU: mtuSize}).MarshalBinary()
 	if err := h.l.writeOffline(data, addr); err != nil {
+		h.l.pending.leave(addr)
 		return fmt.Errorf("send OPEN_CONNECTION_REPLY_2: %w", err)
 	}
 
 	h.l.stats.connectionsStarted.Add(1)
+	// Stored before the next packet is read, so a request sent twice cannot make
+	// two connections.
+	conn := newConn(h.l.conn, addr, mtuSize, h)
+	conn.listener = h.l
+	conn.protocol = version
+	h.l.connections.Store(resolve(addr), conn)
 	go func() {
-		conn := newConn(h.l.conn, addr, mtuSize, h)
-		conn.listener = h.l
-		conn.protocol = version
-		h.l.connections.Store(resolve(addr), conn)
-
+		leave := sync.OnceFunc(func() { h.l.pending.leave(addr) })
+		defer leave()
 		t := time.NewTimer(time.Second * 10)
 		defer t.Stop()
 		select {
 		case <-conn.connected:
+			leave()
 			// Add the connection to the incoming channel so that a caller of
 			// Accept() can receive it. Count it first: Accept() can return as
 			// soon as the send happens, and Stats() must already include it.

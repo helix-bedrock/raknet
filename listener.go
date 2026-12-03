@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,14 @@ type ListenConfig struct {
 	// accept Minecraft clients older than 1.19.30. Conn.ProtocolVersion
 	// reports which one a connection uses.
 	AcceptedProtocols []byte
+	// MaxPings is how many unconnected pings one IP address (or IPv6 /64) may
+	// have answered each second, MaxTotalPings how many all may. Those past it
+	// get no answer. They default to 100 and 20000; negative means no limit.
+	MaxPings, MaxTotalPings int
+	// MaxPending is how many connections may be in their handshake at once,
+	// MaxPendingPerIP how many of one IP address (or IPv6 /64). They default
+	// to 1024 and 64; negative means no limit.
+	MaxPending, MaxPendingPerIP int
 }
 
 // Listener implements a RakNet connection listener. It follows the same
@@ -93,6 +102,8 @@ type Listener struct {
 	pongDataFunc atomic.Pointer[func(addr net.Addr) []byte]
 
 	mtuProbes mtuProbeBudget
+	pings     pingBudget
+	pending   pendingConns
 
 	stats listenerStats
 }
@@ -170,6 +181,7 @@ func (conf ListenConfig) Listen(address string) (*Listener, error) {
 	if conf.BlockDuration == 0 {
 		conf.BlockDuration = time.Second * 10
 	}
+	conf.setLimits()
 	conf.MaxMTU = clampMTU(conf.MaxMTU, minMTUSize)
 	var conn net.PacketConn
 	var err error
@@ -193,6 +205,8 @@ func (conf ListenConfig) Listen(address string) (*Listener, error) {
 		closed:   make(chan struct{}),
 		id:       serverID,
 	}
+	listener.pings = newPingBudget()
+	listener.pending.from = map[netip.Addr]int{}
 	listener.handler = &listenerConnectionHandler{l: listener, cookieSalt: &atomic.Uint64{}, previousSalt: &atomic.Uint64{}, versions: newVersionTable()}
 	listener.sec = newSecurity(conf, listener.handler)
 	listener.pongData.Store(new([]byte))
@@ -349,7 +363,12 @@ func (listener *Listener) handle(b []byte, addr net.Addr) error {
 		if len(b) == 0 {
 			return nil
 		}
-		return listener.handler.handleUnconnected(b, addr)
+		// Nothing proves such a packet came from its address, so it must never
+		// get that address blocked: anyone could have anyone else blocked.
+		if err := listener.handler.handleUnconnected(b, addr); err != nil && !errors.Is(err, net.ErrClosed) {
+			listener.conf.ErrorLog.Debug("handle unconnected packet: "+err.Error(), "raddr", addrToStr(addr))
+		}
+		return nil
 	}
 	var keep bool
 	if b, keep = conn.runRaw(true, addr, b); !keep || len(b) == 0 {
