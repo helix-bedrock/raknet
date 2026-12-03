@@ -40,8 +40,14 @@ func TestPendingConns(t *testing.T) {
 	conf := ListenConfig{MaxPending: 3, MaxPendingPerIP: 2}
 	p := pendingConns{from: map[netip.Addr]int{}}
 	a, b := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 1)}, &net.UDPAddr{IP: net.IPv4(203, 0, 113, 2)}
-	if !p.enter(&conf, a) || !p.enter(&conf, a) || p.enter(&conf, a) || !p.enter(&conf, b) || p.enter(&conf, b) {
-		t.Fatal("wrong places given")
+	// Two places for a, then one more for b fills the server.
+	for i, try := range []struct {
+		from net.Addr
+		want bool
+	}{{a, true}, {a, true}, {a, false}, {b, true}, {b, false}} {
+		if got := p.enter(&conf, try.from); got != try.want {
+			t.Fatalf("try %d: entered %v, want %v", i, got, try.want)
+		}
 	}
 	p.leave(a)
 	p.leave(a)
