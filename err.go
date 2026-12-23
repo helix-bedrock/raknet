@@ -5,6 +5,13 @@ import (
 	"net"
 )
 
+const (
+	// networkName is the network a net.OpError and an address of this package name.
+	networkName = "raknet"
+	// networkUDP is the network RakNet runs over.
+	networkUDP = "udp"
+)
+
 var (
 	// ErrBufferTooSmall is returned when Conn.Read is called with a byte slice
 	// that is too small to contain the packet to be read.
@@ -25,7 +32,7 @@ func (conn *Conn) error(err error, op string) error {
 	}
 	return &net.OpError{
 		Op:     op,
-		Net:    "raknet",
+		Net:    networkName,
 		Source: conn.LocalAddr(),
 		Addr:   conn.raddr,
 		Err:    err,

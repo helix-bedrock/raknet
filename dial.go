@@ -189,7 +189,7 @@ func (dialer Dialer) PingContext(ctx context.Context, address string) (response 
 
 // error wraps the error passed resulting from an operation in a *net.OpError.
 func (dialer Dialer) error(op string, err error) *net.OpError {
-	return &net.OpError{Op: op, Net: "raknet", Source: nil, Addr: nil, Err: err}
+	return &net.OpError{Op: op, Net: networkName, Source: nil, Addr: nil, Err: err}
 }
 
 // dial dials a connection to an address and assigns the deadline of the context
@@ -199,7 +199,7 @@ func (dialer Dialer) dial(ctx context.Context, address string) (net.Conn, error)
 	if dialer.UpstreamDialer != nil {
 		dial = dialer.UpstreamDialer.DialContext
 	}
-	conn, err := dial(ctx, "udp", address)
+	conn, err := dial(ctx, networkUDP, address)
 	if err != nil {
 		return nil, err
 	}

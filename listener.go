@@ -187,12 +187,12 @@ func (conf ListenConfig) Listen(address string) (*Listener, error) {
 	var err error
 
 	if conf.UpstreamPacketListener == nil {
-		conn, err = net.ListenPacket("udp", address)
+		conn, err = net.ListenPacket(networkUDP, address)
 	} else {
-		conn, err = conf.UpstreamPacketListener.ListenPacket("udp", address)
+		conn, err = conf.UpstreamPacketListener.ListenPacket(networkUDP, address)
 	}
 	if err != nil {
-		return nil, &net.OpError{Op: "listen", Net: "raknet", Source: nil, Addr: nil, Err: err}
+		return nil, &net.OpError{Op: "listen", Net: networkName, Source: nil, Addr: nil, Err: err}
 	}
 	serverID := conf.ServerID
 	if serverID == 0 {
@@ -235,7 +235,7 @@ func (listener *Listener) Accept() (net.Conn, error) {
 	case conn := <-listener.incoming:
 		return conn, nil
 	case <-listener.closed:
-		return nil, &net.OpError{Op: "accept", Net: "raknet", Source: nil, Addr: nil, Err: ErrListenerClosed}
+		return nil, &net.OpError{Op: "accept", Net: networkName, Source: nil, Addr: nil, Err: ErrListenerClosed}
 	}
 }
 
