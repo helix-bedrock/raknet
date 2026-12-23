@@ -1,3 +1,5 @@
 module github.com/helix-bedrock/raknet
 
-go 1.26
+go 1.26.0
+
+require github.com/helix-bedrock/helix-data/namecheck v0.0.0-20261223062906-0de3543666a7

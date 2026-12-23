@@ -336,12 +336,15 @@ func (listener *Listener) listen() {
 	}
 }
 
-// addrToStr calls addr.String if addr is non-nil or returns "unknown" if it is.
+// unknownAddr is written for a connection without an address.
+const unknownAddr = "unknown"
+
+// addrToStr calls addr.String if addr is non-nil or returns unknownAddr if it is.
 func addrToStr(addr net.Addr) string {
 	if addr != nil {
 		return addr.String()
 	}
-	return "unknown"
+	return unknownAddr
 }
 
 // handle handles an incoming packet in buffer b from the address passed. If
